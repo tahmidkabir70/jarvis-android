@@ -233,7 +233,9 @@ class JarvisHudView(context: Context) : View(context) {
             state = all[(state.ordinal + 1) % all.size]
         }
     }
-
+         fun setHudState(newState: HudState) {
+        state = newState
+    }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         lastNanos = System.nanoTime()
