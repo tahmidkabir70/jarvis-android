@@ -1,149 +1,134 @@
-
 package com.jarvis.assistant
 
+import android.Manifest
 import android.app.Activity
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import org.json.JSONArray
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.nio.charset.StandardCharsets
-import java.util.Locale
-import java.util.concurrent.Executors
+import android.graphics.Color
+import android.text.InputType
 
 class MainActivity : Activity() {
 
-    private val apiUrl =
-        "https://jarvis-api.irinkabir79.workers.dev/v1/chat"
-
-    private val executor = Executors.newSingleThreadExecutor()
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    private lateinit var hud: JarvisHudView
-    private lateinit var apiKeyInput: EditText
-    private lateinit var messageInput: EditText
-    private lateinit var sendButton: Button
-    private lateinit var responseText: TextView
     private lateinit var root: LinearLayout
+    private lateinit var hud: JarvisHudView
+    private lateinit var statusText: TextView
 
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
-    private var pendingSpeech: String? = null
+    private lateinit var setupPanel: LinearLayout
+    private lateinit var keyInput: EditText
+    private lateinit var saveButton: Button
+
+    private var receiverRegistered = false
+
+    private val preferences by lazy {
+        getSharedPreferences(
+            "jarvis_settings",
+            MODE_PRIVATE
+        )
+    }
+
+    private val statusReceiver = object : BroadcastReceiver() {
+
+        override fun onReceive(
+            context: Context?,
+            intent: Intent?
+        ) {
+
+            if (intent?.action != VoiceService.ACTION_STATUS) {
+                return
+            }
+
+            val state = intent.getStringExtra(
+                VoiceService.EXTRA_STATE
+            ) ?: return
+
+            updateStatus(state)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+
         super.onCreate(savedInstanceState)
 
-        window.statusBarColor = Color.rgb(2, 6, 9)
-        window.navigationBarColor = Color.rgb(2, 6, 9)
-        window.setSoftInputMode(
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        )
+        window.statusBarColor = Color.rgb(5, 10, 18)
+        window.navigationBarColor = Color.rgb(5, 10, 18)
 
-        buildInterface()
-        initializeVoice()
+        createInterface()
     }
 
-    private fun initializeVoice() {
-        tts = TextToSpeech(this) { status ->
+    override fun onStart() {
 
-            if (status != TextToSpeech.SUCCESS) {
-                mainHandler.post {
-                    responseText.text =
-                        "Voice engine initialization failed."
-                }
-                return@TextToSpeech
-            }
+        super.onStart()
 
-            val engine = tts ?: return@TextToSpeech
+        if (!receiverRegistered) {
 
-            val britishAvailable =
-                engine.isLanguageAvailable(Locale.UK) >=
-                    TextToSpeech.LANG_AVAILABLE
-
-            val result = if (britishAvailable) {
-                engine.setLanguage(Locale.UK)
-            } else {
-                engine.setLanguage(Locale.getDefault())
-            }
-
-            if (result == TextToSpeech.LANG_MISSING_DATA ||
-                result == TextToSpeech.LANG_NOT_SUPPORTED
-            ) {
-                engine.setLanguage(Locale.getDefault())
-            }
-
-            engine.setSpeechRate(0.92f)
-            engine.setPitch(0.85f)
-
-            engine.setOnUtteranceProgressListener(
-                object : UtteranceProgressListener() {
-
-                    override fun onStart(utteranceId: String?) {
-                        mainHandler.post {
-                            hud.setHudState(HudState.SPEAKING)
-                        }
-                    }
-
-                    override fun onDone(utteranceId: String?) {
-                        mainHandler.post {
-                            hud.setHudState(HudState.STANDBY)
-                        }
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        mainHandler.post {
-                            hud.setHudState(HudState.STANDBY)
-                        }
-                    }
-                }
+            val filter = IntentFilter(
+                VoiceService.ACTION_STATUS
             )
 
-            mainHandler.post {
-                ttsReady = true
+            if (Build.VERSION.SDK_INT >= 33) {
 
-                pendingSpeech?.let {
-                    pendingSpeech = null
-                    speakReply(it)
-                }
+                registerReceiver(
+                    statusReceiver,
+                    filter,
+                    RECEIVER_NOT_EXPORTED
+                )
+
+            } else {
+
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(
+                    statusReceiver,
+                    filter
+                )
             }
-        }
-    }
 
-    private fun speakReply(message: String) {
-        if (!ttsReady) {
-            pendingSpeech = message
-            return
+            receiverRegistered = true
         }
 
-        val engine = tts ?: return
-
-        engine.speak(
-            message,
-            TextToSpeech.QUEUE_FLUSH,
-            Bundle(),
-            "JARVIS_REPLY"
-        )
+        checkSetupAndStart()
     }
 
-    private fun buildInterface() {
+    override fun onStop() {
+
+        if (receiverRegistered) {
+
+            unregisterReceiver(statusReceiver)
+            receiverRegistered = false
+        }
+
+        super.onStop()
+    }
+
+    private fun createInterface() {
+
         root = LinearLayout(this).apply {
+
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(2, 6, 9))
+
+            gravity = Gravity.CENTER
+
+            setPadding(
+                24,
+                24,
+                24,
+                24
+            )
+
+            setBackgroundColor(
+                Color.rgb(5, 10, 18)
+            )
         }
 
         hud = JarvisHudView(this)
@@ -157,68 +142,91 @@ class MainActivity : Activity() {
             )
         )
 
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(10), dp(16), dp(12))
-            setBackgroundColor(Color.rgb(8, 15, 20))
-        }
+        statusText = TextView(this).apply {
 
-        apiKeyInput = EditText(this).apply {
-            hint = "Enter your JARVIS API key"
-            setSingleLine(true)
-            inputType = 129
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            textSize = 14f
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = roundedBackground()
-        }
-
-        messageInput = EditText(this).apply {
-            hint = "Ask JARVIS something..."
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
+            text = "JARVIS INITIALIZING"
             textSize = 15f
-            minLines = 1
-            maxLines = 3
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = roundedBackground()
+            gravity = Gravity.CENTER
+            setTextColor(Color.CYAN)
+
+            setPadding(
+                10,
+                20,
+                10,
+                20
+            )
         }
 
-        sendButton = Button(this).apply {
-            text = "SEND"
-            setTextColor(Color.BLACK)
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            setBackgroundColor(Color.rgb(255, 193, 7))
-            setOnClickListener { sendMessage() }
-        }
-
-        responseText = TextView(this).apply {
-            text = "JARVIS is ready."
-            setTextColor(Color.rgb(255, 213, 79))
-            textSize = 14f
-            setPadding(0, dp(8), 0, dp(4))
-            maxLines = 5
-        }
-
-        panel.addView(apiKeyInput)
-        panel.addView(space(8))
-        panel.addView(messageInput)
-        panel.addView(space(8))
-
-        panel.addView(
-            sendButton,
+        root.addView(
+            statusText,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(46)
+                ViewGroup.LayoutParams.WRAP_CONTENT
             )
         )
 
-        panel.addView(responseText)
+        setupPanel = LinearLayout(this).apply {
+
+            orientation = LinearLayout.VERTICAL
+
+            setPadding(
+                16,
+                16,
+                16,
+                16
+            )
+        }
+
+        val setupTitle = TextView(this).apply {
+
+            text = "JARVIS SETUP"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+        }
+
+        setupPanel.addView(setupTitle)
+
+        keyInput = EditText(this).apply {
+
+            hint = "Enter your JARVIS API key"
+            setHintTextColor(Color.GRAY)
+            setTextColor(Color.WHITE)
+
+            inputType =
+                InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+
+            singleLine = true
+        }
+
+        setupPanel.addView(
+            keyInput,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        saveButton = Button(this).apply {
+
+            text = "SAVE API KEY"
+
+            setOnClickListener {
+                saveApiKey()
+            }
+        }
+
+        setupPanel.addView(
+            saveButton,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
 
         root.addView(
-            panel,
+            setupPanel,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -228,165 +236,191 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private fun sendMessage() {
-        val apiKey = apiKeyInput.text.toString().trim()
-        val message = messageInput.text.toString().trim()
+    private fun checkSetupAndStart() {
 
-        if (apiKey.isEmpty()) {
-            responseText.text = "Please enter your JARVIS API key."
+        val savedKey = preferences.getString(
+            "jarvis_api_key",
+            ""
+        ) ?: ""
+
+        if (savedKey.isBlank()) {
+
+            setupPanel.visibility = View.VISIBLE
+            statusText.text = "API KEY REQUIRED"
+
             return
         }
 
-        if (message.isEmpty()) {
-            responseText.text = "Please enter a message."
-            return
-        }
+        setupPanel.visibility = View.GONE
 
-        sendButton.isEnabled = false
-        sendButton.text = "CONNECTING..."
-        responseText.text = "JARVIS is thinking..."
-        hud.setHudState(HudState.THINKING)
+        if (hasMicrophonePermission()) {
 
-        executor.execute {
-            try {
-                val reply = requestJarvis(apiKey, message)
+            startJarvis()
 
-                mainHandler.post {
-                    responseText.text = reply
-                    sendButton.isEnabled = true
-                    sendButton.text = "SEND"
+        } else {
 
-                    speakReply(reply)
-                    messageInput.text.clear()
-                }
-
-            } catch (error: Exception) {
-
-                mainHandler.post {
-                    responseText.text =
-                        "Connection failed: ${error.message ?: "Unknown error"}"
-
-                    hud.setHudState(HudState.STANDBY)
-                    sendButton.isEnabled = true
-                    sendButton.text = "SEND"
-                }
-            }
+            requestMicrophonePermission()
         }
     }
 
-    private fun requestJarvis(
-        apiKey: String,
-        message: String
-    ): String {
+    private fun saveApiKey() {
 
-        val messages = JSONArray().put(
-            JSONObject()
-                .put("role", "user")
-                .put("content", message)
+        val key = keyInput.text.toString().trim()
+
+        if (key.isBlank()) {
+
+            statusText.text = "PLEASE ENTER API KEY"
+            return
+        }
+
+        preferences.edit()
+            .putString("jarvis_api_key", key)
+            .apply()
+
+        keyInput.text.clear()
+
+        setupPanel.visibility = View.GONE
+
+        statusText.text = "API KEY SAVED"
+
+        checkSetupAndStart()
+    }
+
+    private fun hasMicrophonePermission(): Boolean {
+
+        return checkSelfPermission(
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestMicrophonePermission() {
+
+        val permissions = mutableListOf(
+            Manifest.permission.RECORD_AUDIO
         )
 
-        val body = JSONObject()
-            .put("messages", messages)
-            .toString()
+        if (Build.VERSION.SDK_INT >= 33) {
+            permissions.add(
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        }
 
-        val connection =
-            (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 20000
-                readTimeout = 30000
-                doOutput = true
+        requestPermissions(
+            permissions.toTypedArray(),
+            100
+        )
+    }
 
-                setRequestProperty(
-                    "Authorization",
-                    "Bearer $apiKey"
-                )
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
 
-                setRequestProperty(
-                    "Content-Type",
-                    "application/json; charset=utf-8"
-                )
+        super.onRequestPermissionsResult(
+            requestCode,
+            permissions,
+            grantResults
+        )
+
+        if (requestCode == 100) {
+
+            if (hasMicrophonePermission()) {
+
+                startJarvis()
+
+            } else {
+
+                statusText.text =
+                    "MICROPHONE PERMISSION REQUIRED"
             }
+        }
+    }
+
+    private fun startJarvis() {
+
+        if (!hasMicrophonePermission()) {
+            return
+        }
+
+        val savedKey = preferences.getString(
+            "jarvis_api_key",
+            ""
+        ) ?: ""
+
+        if (savedKey.isBlank()) {
+            setupPanel.visibility = View.VISIBLE
+            return
+        }
+
+        val intent = Intent(
+            this,
+            VoiceService::class.java
+        ).apply {
+            action = VoiceService.ACTION_START
+        }
 
         try {
-            connection.outputStream.use { output ->
-                output.write(
-                    body.toByteArray(StandardCharsets.UTF_8)
-                )
-            }
 
-            val status = connection.responseCode
+            if (Build.VERSION.SDK_INT >= 26) {
 
-            val stream = if (status in 200..299) {
-                connection.inputStream
+                startForegroundService(intent)
+
             } else {
-                connection.errorStream
+
+                startService(intent)
             }
 
-            val responseBody = stream?.bufferedReader()?.use {
-                it.readText()
-            } ?: ""
+            statusText.text = "JARVIS STARTING"
 
-            val result = JSONObject(responseBody)
+        } catch (e: Exception) {
 
-            if (status !in 200..299 ||
-                !result.optBoolean("success", false)
-            ) {
-                val error = result.optString(
-                    "error",
-                    "Server returned HTTP $status"
-                )
-                throw Exception(error)
+            statusText.text = "UNABLE TO START JARVIS"
+        }
+    }
+
+    private fun updateStatus(state: String) {
+
+        runOnUiThread {
+
+            statusText.text = when (state) {
+
+                "LISTENING" -> "LISTENING"
+
+                "THINKING" -> "THINKING"
+
+                "SPEAKING" -> "SPEAKING"
+
+                "DOWNLOADING_MODEL" ->
+                    "DOWNLOADING VOICE MODEL"
+
+                "MODEL_ERROR" ->
+                    "VOICE MODEL ERROR"
+
+                "MIC_ERROR" ->
+                    "MICROPHONE ERROR"
+
+                "TTS_ERROR" ->
+                    "SPEECH ENGINE ERROR"
+
+                "LISTENING_ERROR" ->
+                    "LISTENING ERROR"
+
+                else -> state
             }
 
-            return result.optString(
-                "reply",
-                "JARVIS returned an empty reply."
-            )
+            val hudState = when (state) {
 
-        } finally {
-            connection.disconnect()
+                "LISTENING" -> HudState.LISTENING
+
+                "THINKING" -> HudState.THINKING
+
+                "SPEAKING" -> HudState.SPEAKING
+
+                else -> HudState.STANDBY
+            }
+
+            hud.setHudState(hudState)
         }
-    }
-
-    private fun roundedBackground(): GradientDrawable {
-        return GradientDrawable().apply {
-            setColor(Color.rgb(20, 29, 35))
-            cornerRadius = dp(10).toFloat()
-            setStroke(dp(1), Color.rgb(120, 90, 30))
-        }
-    }
-
-    private fun space(height: Int): View {
-        return View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                1,
-                dp(height)
-            )
-        }
-    }
-
-    private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
-    }
-
-    @Suppress("DEPRECATION")
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-
-        if (hasFocus) {
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    or View.SYSTEM_UI_FLAG_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                )
-        }
-    }
-
-    override fun onDestroy() {
-        executor.shutdownNow()
-        tts?.stop()
-        tts?.shutdown()
-        super.onDestroy()
     }
 }
