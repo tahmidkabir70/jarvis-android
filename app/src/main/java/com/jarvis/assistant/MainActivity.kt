@@ -8,20 +8,21 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -39,6 +40,10 @@ class MainActivity : Activity() {
     private lateinit var responseText: TextView
     private lateinit var root: LinearLayout
 
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeech: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -49,6 +54,90 @@ class MainActivity : Activity() {
         )
 
         buildInterface()
+        initializeVoice()
+    }
+
+    private fun initializeVoice() {
+        tts = TextToSpeech(this) { status ->
+
+            if (status != TextToSpeech.SUCCESS) {
+                mainHandler.post {
+                    responseText.text =
+                        "Voice engine initialization failed."
+                }
+                return@TextToSpeech
+            }
+
+            val engine = tts ?: return@TextToSpeech
+
+            val britishAvailable =
+                engine.isLanguageAvailable(Locale.UK) >=
+                    TextToSpeech.LANG_AVAILABLE
+
+            val result = if (britishAvailable) {
+                engine.setLanguage(Locale.UK)
+            } else {
+                engine.setLanguage(Locale.getDefault())
+            }
+
+            if (result == TextToSpeech.LANG_MISSING_DATA ||
+                result == TextToSpeech.LANG_NOT_SUPPORTED
+            ) {
+                engine.setLanguage(Locale.getDefault())
+            }
+
+            engine.setSpeechRate(0.92f)
+            engine.setPitch(0.85f)
+
+            engine.setOnUtteranceProgressListener(
+                object : UtteranceProgressListener() {
+
+                    override fun onStart(utteranceId: String?) {
+                        mainHandler.post {
+                            hud.setHudState(HudState.SPEAKING)
+                        }
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        mainHandler.post {
+                            hud.setHudState(HudState.STANDBY)
+                        }
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        mainHandler.post {
+                            hud.setHudState(HudState.STANDBY)
+                        }
+                    }
+                }
+            )
+
+            mainHandler.post {
+                ttsReady = true
+
+                pendingSpeech?.let {
+                    pendingSpeech = null
+                    speakReply(it)
+                }
+            }
+        }
+    }
+
+    private fun speakReply(message: String) {
+        if (!ttsReady) {
+            pendingSpeech = message
+            return
+        }
+
+        val engine = tts ?: return
+
+        engine.speak(
+            message,
+            TextToSpeech.QUEUE_FLUSH,
+            Bundle(),
+            "JARVIS_REPLY"
+        )
     }
 
     private fun buildInterface() {
@@ -117,6 +206,7 @@ class MainActivity : Activity() {
         panel.addView(space(8))
         panel.addView(messageInput)
         panel.addView(space(8))
+
         panel.addView(
             sendButton,
             LinearLayout.LayoutParams(
@@ -124,6 +214,7 @@ class MainActivity : Activity() {
                 dp(46)
             )
         )
+
         panel.addView(responseText)
 
         root.addView(
@@ -162,15 +253,15 @@ class MainActivity : Activity() {
 
                 mainHandler.post {
                     responseText.text = reply
-                    hud.setHudState(HudState.SPEAKING)
                     sendButton.isEnabled = true
                     sendButton.text = "SEND"
 
-                    root.postDelayed({
-                        hud.setHudState(HudState.STANDBY)
-                    }, 1800)
+                    speakReply(reply)
+                    messageInput.text.clear()
                 }
+
             } catch (error: Exception) {
+
                 mainHandler.post {
                     responseText.text =
                         "Connection failed: ${error.message ?: "Unknown error"}"
@@ -204,10 +295,12 @@ class MainActivity : Activity() {
                 connectTimeout = 20000
                 readTimeout = 30000
                 doOutput = true
+
                 setRequestProperty(
                     "Authorization",
                     "Bearer $apiKey"
                 )
+
                 setRequestProperty(
                     "Content-Type",
                     "application/json; charset=utf-8"
@@ -216,7 +309,9 @@ class MainActivity : Activity() {
 
         try {
             connection.outputStream.use { output ->
-                output.write(body.toByteArray(StandardCharsets.UTF_8))
+                output.write(
+                    body.toByteArray(StandardCharsets.UTF_8)
+                )
             }
 
             val status = connection.responseCode
@@ -247,6 +342,7 @@ class MainActivity : Activity() {
                 "reply",
                 "JARVIS returned an empty reply."
             )
+
         } finally {
             connection.disconnect()
         }
@@ -289,6 +385,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         executor.shutdownNow()
+        tts?.stop()
+        tts?.shutdown()
         super.onDestroy()
     }
 }
