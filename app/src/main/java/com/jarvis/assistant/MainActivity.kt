@@ -58,7 +58,6 @@ class MainActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-
         super.onCreate(savedInstanceState)
 
         window.statusBarColor = Color.rgb(5, 10, 18)
@@ -68,7 +67,6 @@ class MainActivity : Activity() {
     }
 
     override fun onStart() {
-
         super.onStart()
 
         if (!receiverRegistered) {
@@ -103,7 +101,6 @@ class MainActivity : Activity() {
     override fun onStop() {
 
         if (receiverRegistered) {
-
             unregisterReceiver(statusReceiver)
             receiverRegistered = false
         }
@@ -116,7 +113,6 @@ class MainActivity : Activity() {
         root = LinearLayout(this).apply {
 
             orientation = LinearLayout.VERTICAL
-
             gravity = Gravity.CENTER
 
             setPadding(
@@ -197,7 +193,8 @@ class MainActivity : Activity() {
                 InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_VARIATION_PASSWORD
 
-            singleLine = true
+            // FIXED: Correct Android EditText method
+            setSingleLine(true)
         }
 
         setupPanel.addView(
@@ -300,6 +297,7 @@ class MainActivity : Activity() {
         )
 
         if (Build.VERSION.SDK_INT >= 33) {
+
             permissions.add(
                 Manifest.permission.POST_NOTIFICATIONS
             )
@@ -349,6 +347,7 @@ class MainActivity : Activity() {
         ) ?: ""
 
         if (savedKey.isBlank()) {
+
             setupPanel.visibility = View.VISIBLE
             return
         }
