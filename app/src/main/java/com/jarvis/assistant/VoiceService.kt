@@ -31,6 +31,7 @@ import kotlin.math.sqrt
 class VoiceService : Service() {
 
     companion object {
+
         const val ACTION_START = "com.jarvis.assistant.START"
         const val ACTION_STOP = "com.jarvis.assistant.STOP"
         const val ACTION_STATUS = "com.jarvis.assistant.STATUS"
@@ -91,9 +92,11 @@ class VoiceService : Service() {
             }
 
             else -> {
+
                 startForegroundSafely()
 
                 if (running.compareAndSet(false, true)) {
+
                     sendStatus("THINKING")
 
                     worker.execute {
@@ -116,7 +119,8 @@ class VoiceService : Service() {
                 NotificationManager.IMPORTANCE_LOW
             )
 
-            channel.description = "JARVIS voice assistant is active"
+            channel.description =
+                "JARVIS voice assistant is active"
 
             val manager =
                 getSystemService(NotificationManager::class.java)
@@ -156,27 +160,27 @@ class VoiceService : Service() {
 
     private fun initializeTts() {
 
-        tts = TextToSpeech(
-            applicationContext
-        ) { status ->
+        tts = TextToSpeech(applicationContext) { status ->
 
             if (status == TextToSpeech.SUCCESS) {
 
                 val engine = tts ?: return@TextToSpeech
 
-                // Use Android's currently selected Preferred TTS Engine.
-                // Preserve the voice, pitch and speed configured inside HayaiTTS.
-                // Do not override them using setLanguage(), setVoice(),
+                // Use the Android-selected TTS engine.
+                // HayaiTTS voice, pitch and speech rate are preserved.
+                // Do not override them with setLanguage(), setVoice(),
                 // setPitch() or setSpeechRate().
 
-                ttsReady = engine.defaultVoice != null ||
-                    !engine.voices.isNullOrEmpty()
+                ttsReady = true
 
                 engine.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
 
                         override fun onStart(utteranceId: String?) {
-                            sendStatus("SPEAKING")
+
+                            if (running.get()) {
+                                sendStatus("SPEAKING")
+                            }
                         }
 
                         override fun onDone(utteranceId: String?) {
@@ -192,6 +196,19 @@ class VoiceService : Service() {
                         override fun onError(utteranceId: String?) {
 
                             if (running.get()) {
+
+                                sendStatus("LISTENING")
+                                startListening()
+                            }
+                        }
+
+                        override fun onError(
+                            utteranceId: String?,
+                            errorCode: Int
+                        ) {
+
+                            if (running.get()) {
+
                                 sendStatus("LISTENING")
                                 startListening()
                             }
@@ -239,7 +256,11 @@ class VoiceService : Service() {
                     }
                 }
 
-                val tempDirectory = File(filesDir, "model_tmp")
+                val tempDirectory = File(
+                    filesDir,
+                    "model_tmp"
+                )
+
                 tempDirectory.deleteRecursively()
                 tempDirectory.mkdirs()
 
@@ -268,13 +289,23 @@ class VoiceService : Service() {
 
         } catch (e: Exception) {
 
-            // Remove any half-downloaded or half-extracted files
-            // so the next start retries cleanly.
-
             try {
-                File(filesDir, "vosk-model-small-en-us-0.15").deleteRecursively()
-                File(filesDir, "model_tmp").deleteRecursively()
-                File(filesDir, "vosk-model.zip").delete()
+
+                File(
+                    filesDir,
+                    "vosk-model-small-en-us-0.15"
+                ).deleteRecursively()
+
+                File(
+                    filesDir,
+                    "model_tmp"
+                ).deleteRecursively()
+
+                File(
+                    filesDir,
+                    "vosk-model.zip"
+                ).delete()
+
             } catch (ignored: Exception) {
             }
 
@@ -337,16 +368,22 @@ class VoiceService : Service() {
             var again = false
 
             try {
+
                 again = listenLoop()
+
             } catch (e: Exception) {
+
                 if (running.get()) {
                     sendStatus("LISTENING_ERROR")
                 }
+
             } finally {
+
                 listening.set(false)
             }
 
             if (again && running.get()) {
+
                 sendStatus("LISTENING")
                 startListening()
             }
@@ -366,6 +403,7 @@ class VoiceService : Service() {
         )
 
         if (minimumBuffer <= 0) {
+
             sendStatus("MIC_ERROR")
             return false
         }
@@ -381,6 +419,7 @@ class VoiceService : Service() {
         )
 
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+
             recorder.release()
             sendStatus("MIC_ERROR")
             return false
@@ -390,6 +429,7 @@ class VoiceService : Service() {
 
         var wakeRecognizer: Recognizer? = null
         var commandRecognizer: Recognizer? = null
+
         var restart = false
 
         try {
@@ -408,6 +448,7 @@ class VoiceService : Service() {
 
             var commandStarted = false
             var speechDetected = false
+
             var lastSpeechTime = 0L
             var commandStartTime = 0L
 
@@ -431,22 +472,23 @@ class VoiceService : Service() {
 
                 if (!commandStarted) {
 
-                    val accepted =
-                        wakeRecognizer.acceptWaveForm(
-                            audioBytes,
-                            audioBytes.size
-                        )
+                    val accepted = wakeRecognizer.acceptWaveForm(
+                        audioBytes,
+                        audioBytes.size
+                    )
 
-                    val resultText =
-                        if (accepted) {
-                            JSONObject(
-                                wakeRecognizer.result
-                            ).optString("text")
-                        } else {
-                            JSONObject(
-                                wakeRecognizer.partialResult
-                            ).optString("partial")
-                        }
+                    val resultText = if (accepted) {
+
+                        JSONObject(
+                            wakeRecognizer.result
+                        ).optString("text")
+
+                    } else {
+
+                        JSONObject(
+                            wakeRecognizer.partialResult
+                        ).optString("partial")
+                    }
 
                     if (resultText.contains("jarvis")) {
 
@@ -459,25 +501,23 @@ class VoiceService : Service() {
                             sampleRate.toFloat()
                         )
 
-                        // Feed the wake-triggering audio buffer too.
-                        // This helps avoid losing words spoken immediately
-                        // after "Hey Jarvis".
-
                         commandRecognizer.acceptWaveForm(
                             audioBytes,
                             audioBytes.size
                         )
 
-                        // Wait for new speech after the wake word.
-
                         speechDetected = false
-                        commandStartTime = System.currentTimeMillis()
+
+                        commandStartTime =
+                            System.currentTimeMillis()
+
                         lastSpeechTime = commandStartTime
                     }
 
                 } else {
 
-                    val recognizer = commandRecognizer ?: break
+                    val recognizer =
+                        commandRecognizer ?: break
 
                     val accepted = recognizer.acceptWaveForm(
                         audioBytes,
@@ -498,21 +538,22 @@ class VoiceService : Service() {
                     if (currentRms > 450) {
 
                         speechDetected = true
+
                         lastSpeechTime =
                             System.currentTimeMillis()
                     }
 
                     val now = System.currentTimeMillis()
 
-                    // Nobody spoke after the wake word: go back to sleep.
-
-                    if (!speechDetected && now - commandStartTime > 7000) {
+                    if (
+                        !speechDetected &&
+                        now - commandStartTime > 7000
+                    ) {
                         break
                     }
 
-                    // Safety limit for very long speech.
-
                     if (now - commandStartTime > 20000) {
+
                         val limitText = JSONObject(
                             recognizer.finalResult
                         ).optString("text")
@@ -551,14 +592,20 @@ class VoiceService : Service() {
 
                 finalCommand = finalCommand
                     .replace(
-                        Regex("^\\s*hey\\s+jarvis\\s*", RegexOption.IGNORE_CASE),
+                        Regex(
+                            "^\\s*hey\\s+jarvis\\s*",
+                            RegexOption.IGNORE_CASE
+                        ),
                         ""
                     )
                     .trim()
 
                 if (finalCommand.isNotBlank()) {
+
                     handleCommand(finalCommand)
+
                 } else {
+
                     restart = true
                 }
             }
@@ -566,11 +613,14 @@ class VoiceService : Service() {
         } finally {
 
             try {
-                if (recorder.recordingState ==
+
+                if (
+                    recorder.recordingState ==
                     AudioRecord.RECORDSTATE_RECORDING
                 ) {
                     recorder.stop()
                 }
+
             } catch (ignored: Exception) {
             }
 
@@ -616,7 +666,10 @@ class VoiceService : Service() {
 
                 if (apiKey.isBlank()) {
 
-                    speak("Please configure the API key first.")
+                    speak(
+                        "Please configure the API key first."
+                    )
+
                     return@execute
                 }
 
@@ -624,6 +677,7 @@ class VoiceService : Service() {
                     URL(API_URL).openConnection() as HttpURLConnection
 
                 connection.requestMethod = "POST"
+
                 connection.connectTimeout = 20000
                 connection.readTimeout = 45000
 
@@ -653,6 +707,7 @@ class VoiceService : Service() {
                 }
 
                 connection.outputStream.use { output ->
+
                     output.write(
                         requestBody.toString().toByteArray(
                             Charsets.UTF_8
@@ -662,12 +717,13 @@ class VoiceService : Service() {
 
                 val responseCode = connection.responseCode
 
-                val responseStream =
-                    if (responseCode in 200..299) {
-                        connection.inputStream
-                    } else {
-                        connection.errorStream
-                    }
+                val responseStream = if (
+                    responseCode in 200..299
+                ) {
+                    connection.inputStream
+                } else {
+                    connection.errorStream
+                }
 
                 val responseText =
                     responseStream?.bufferedReader()?.use {
@@ -677,7 +733,11 @@ class VoiceService : Service() {
                 connection.disconnect()
 
                 if (responseCode !in 200..299) {
-                    speak("The AI service is temporarily unavailable.")
+
+                    speak(
+                        "The AI service is temporarily unavailable."
+                    )
+
                     return@execute
                 }
 
@@ -686,8 +746,13 @@ class VoiceService : Service() {
                 val reply = findReply(response)
 
                 if (reply.isBlank()) {
-                    speak("I could not generate a response.")
+
+                    speak(
+                        "I could not generate a response."
+                    )
+
                 } else {
+
                     speak(reply)
                 }
 
@@ -714,7 +779,10 @@ class VoiceService : Service() {
 
             val value = json.opt(key)
 
-            if (value is String && value.isNotBlank()) {
+            if (
+                value is String &&
+                value.isNotBlank()
+            ) {
                 return value
             }
 
@@ -730,7 +798,10 @@ class VoiceService : Service() {
 
         val choices = json.optJSONArray("choices")
 
-        if (choices != null && choices.length() > 0) {
+        if (
+            choices != null &&
+            choices.length() > 0
+        ) {
 
             val first = choices.optJSONObject(0)
 
@@ -766,23 +837,31 @@ class VoiceService : Service() {
             val spoken = cleanForSpeech(message)
 
             if (spoken.isBlank()) {
+
                 sendStatus("LISTENING")
                 startListening()
+
                 return@post
             }
 
-            sendStatus("SPEAKING")
+            // SPEAKING is set by TTS UtteranceProgressListener.onStart().
+            // This avoids showing SPEAKING before audio actually starts.
 
-            engine.speak(
+            val result = engine.speak(
                 spoken,
                 TextToSpeech.QUEUE_FLUSH,
                 null,
                 "jarvis_${System.currentTimeMillis()}"
             )
+
+            if (result == TextToSpeech.ERROR) {
+
+                sendStatus("LISTENING")
+                startListening()
+            }
         }
     }
 
-    /** Remove symbols and links that would be read aloud. */
     private fun cleanForSpeech(raw: String): String {
 
         return raw
@@ -814,6 +893,7 @@ class VoiceService : Service() {
             val value = samples[i].toInt()
 
             bytes[i * 2] = (value and 0xFF).toByte()
+
             bytes[i * 2 + 1] =
                 ((value shr 8) and 0xFF).toByte()
         }
@@ -824,6 +904,7 @@ class VoiceService : Service() {
     private fun sendStatus(state: String) {
 
         val intent = Intent(ACTION_STATUS).apply {
+
             setPackage(packageName)
             putExtra(EXTRA_STATE, state)
         }
