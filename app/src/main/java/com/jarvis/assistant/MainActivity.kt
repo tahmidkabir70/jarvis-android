@@ -1,3 +1,4 @@
+
 package com.jarvis.assistant
 
 import android.Manifest
@@ -7,8 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -16,8 +19,6 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.graphics.Color
-import android.text.InputType
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
@@ -25,11 +26,8 @@ class MainActivity : Activity() {
 
     private lateinit var root: LinearLayout
     private lateinit var hud: JarvisHudView
-    private lateinit var statusText: TextView
-
     private lateinit var setupPanel: LinearLayout
     private lateinit var keyInput: EditText
-    private lateinit var saveButton: Button
 
     private var receiverRegistered = false
 
@@ -48,15 +46,8 @@ class MainActivity : Activity() {
     }
 
     private val statusReceiver = object : BroadcastReceiver() {
-
-        override fun onReceive(
-            context: Context?,
-            intent: Intent?
-        ) {
-
-            if (intent?.action != VoiceService.ACTION_STATUS) {
-                return
-            }
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != VoiceService.ACTION_STATUS) return
 
             val state = intent.getStringExtra(
                 VoiceService.EXTRA_STATE
@@ -69,8 +60,18 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        window.statusBarColor = Color.rgb(5, 10, 18)
-        window.navigationBarColor = Color.rgb(5, 10, 18)
+        window.statusBarColor = Color.BLACK
+        window.navigationBarColor = Color.BLACK
+
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        )
 
         createInterface()
     }
@@ -79,26 +80,17 @@ class MainActivity : Activity() {
         super.onStart()
 
         if (!receiverRegistered) {
-
-            val filter = IntentFilter(
-                VoiceService.ACTION_STATUS
-            )
+            val filter = IntentFilter(VoiceService.ACTION_STATUS)
 
             if (Build.VERSION.SDK_INT >= 33) {
-
                 registerReceiver(
                     statusReceiver,
                     filter,
                     RECEIVER_NOT_EXPORTED
                 )
-
             } else {
-
                 @Suppress("UnspecifiedRegisterReceiverFlag")
-                registerReceiver(
-                    statusReceiver,
-                    filter
-                )
+                registerReceiver(statusReceiver, filter)
             }
 
             receiverRegistered = true
@@ -108,32 +100,19 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
-
         if (receiverRegistered) {
             unregisterReceiver(statusReceiver)
             receiverRegistered = false
         }
-
         super.onStop()
     }
 
     private fun createInterface() {
-
         root = LinearLayout(this).apply {
-
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-
-            setPadding(
-                24,
-                24,
-                24,
-                24
-            )
-
-            setBackgroundColor(
-                Color.rgb(5, 10, 18)
-            )
+            setPadding(0, 0, 0, 0)
+            setBackgroundColor(Color.BLACK)
         }
 
         hud = JarvisHudView(this)
@@ -147,61 +126,29 @@ class MainActivity : Activity() {
             )
         )
 
-        statusText = TextView(this).apply {
-
-            text = "JARVIS INITIALIZING"
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setTextColor(Color.CYAN)
-
-            setPadding(
-                10,
-                20,
-                10,
-                20
-            )
-        }
-
-        root.addView(
-            statusText,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        )
-
         setupPanel = LinearLayout(this).apply {
-
             orientation = LinearLayout.VERTICAL
-
-            setPadding(
-                16,
-                16,
-                16,
-                16
-            )
+            gravity = Gravity.CENTER
+            setPadding(24, 18, 24, 24)
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
         }
 
         val setupTitle = TextView(this).apply {
-
-            text = "JARVIS SETUP"
-            textSize = 18f
+            text = "J.A.R.V.I.S. CONFIGURATION"
+            textSize = 17f
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(Color.rgb(255, 190, 70))
+            setPadding(0, 0, 0, 14)
         }
-
         setupPanel.addView(setupTitle)
 
         keyInput = EditText(this).apply {
-
             hint = "Enter your JARVIS API key"
             setHintTextColor(Color.GRAY)
             setTextColor(Color.WHITE)
-
-            inputType =
-                InputType.TYPE_CLASS_TEXT or
+            inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_VARIATION_PASSWORD
-
             setSingleLine(true)
         }
 
@@ -213,13 +160,9 @@ class MainActivity : Activity() {
             )
         )
 
-        saveButton = Button(this).apply {
-
+        val saveButton = Button(this).apply {
             text = "SAVE API KEY"
-
-            setOnClickListener {
-                saveApiKey()
-            }
+            setOnClickListener { saveApiKey() }
         }
 
         setupPanel.addView(
@@ -242,39 +185,30 @@ class MainActivity : Activity() {
     }
 
     private fun checkSetupAndStart() {
-
         val savedKey = preferences.getString(
-            "jarvis_api_key",
-            ""
+            "jarvis_api_key", ""
         ) ?: ""
 
         if (savedKey.isBlank()) {
-
             setupPanel.visibility = View.VISIBLE
-            statusText.text = "API KEY REQUIRED"
-
+            hud.setStatusLabel("API KEY REQUIRED")
             return
         }
 
         setupPanel.visibility = View.GONE
 
         if (hasMicrophonePermission()) {
-
             startJarvis()
-
         } else {
-
             requestMicrophonePermission()
         }
     }
 
     private fun saveApiKey() {
-
         val key = keyInput.text.toString().trim()
 
         if (key.isBlank()) {
-
-            statusText.text = "PLEASE ENTER API KEY"
+            hud.setStatusLabel("API KEY REQUIRED")
             return
         }
 
@@ -283,29 +217,24 @@ class MainActivity : Activity() {
             .apply()
 
         keyInput.text.clear()
-
         setupPanel.visibility = View.GONE
 
-        statusText.text = "API KEY SAVED"
-
+        hud.setStatusLabel("INITIALIZING")
         checkSetupAndStart()
     }
 
     private fun hasMicrophonePermission(): Boolean {
-
         return checkSelfPermission(
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun requestMicrophonePermission() {
-
         val permissions = mutableListOf(
             Manifest.permission.RECORD_AUDIO
         )
 
         if (Build.VERSION.SDK_INT >= 33) {
-
             permissions.add(
                 Manifest.permission.POST_NOTIFICATIONS
             )
@@ -322,7 +251,6 @@ class MainActivity : Activity() {
         permissions: Array<out String>,
         grantResults: IntArray
     ) {
-
         super.onRequestPermissionsResult(
             requestCode,
             permissions,
@@ -330,32 +258,22 @@ class MainActivity : Activity() {
         )
 
         if (requestCode == 100) {
-
             if (hasMicrophonePermission()) {
-
                 startJarvis()
-
             } else {
-
-                statusText.text =
-                    "MICROPHONE PERMISSION REQUIRED"
+                hud.setStatusLabel("MICROPHONE PERMISSION REQUIRED")
             }
         }
     }
 
     private fun startJarvis() {
-
-        if (!hasMicrophonePermission()) {
-            return
-        }
+        if (!hasMicrophonePermission()) return
 
         val savedKey = preferences.getString(
-            "jarvis_api_key",
-            ""
+            "jarvis_api_key", ""
         ) ?: ""
 
         if (savedKey.isBlank()) {
-
             setupPanel.visibility = View.VISIBLE
             return
         }
@@ -368,66 +286,44 @@ class MainActivity : Activity() {
         }
 
         try {
-
             if (Build.VERSION.SDK_INT >= 26) {
-
                 startForegroundService(intent)
-
             } else {
-
                 startService(intent)
             }
 
-            statusText.text = "JARVIS STARTING"
+            hud.setStatusLabel("INITIALIZING")
+            hud.setHudState(HudState.THINKING)
 
-        } catch (e: Exception) {
-
-            statusText.text = "UNABLE TO START JARVIS"
+        } catch (_: Exception) {
+            hud.setStatusLabel("UNABLE TO START")
         }
     }
 
     private fun updateStatus(state: String) {
-
         runOnUiThread {
-
-            statusText.text = when (state) {
-
-                "LISTENING" -> "LISTENING"
-
-                "THINKING" -> "THINKING"
-
-                "SPEAKING" -> "SPEAKING"
-
-                "DOWNLOADING_MODEL" ->
-                    "DOWNLOADING VOICE MODEL"
-
-                "MODEL_ERROR" ->
-                    "VOICE MODEL ERROR"
-
-                "MIC_ERROR" ->
-                    "MICROPHONE ERROR"
-
-                "TTS_ERROR" ->
-                    "SPEECH ENGINE ERROR"
-
-                "LISTENING_ERROR" ->
-                    "LISTENING ERROR"
-
-                else -> state
-            }
-
             val hudState = when (state) {
-
                 "LISTENING" -> HudState.LISTENING
-
                 "THINKING" -> HudState.THINKING
-
                 "SPEAKING" -> HudState.SPEAKING
-
                 else -> HudState.STANDBY
             }
 
+            val label = when (state) {
+                "LISTENING" -> "STANDBY"
+                "THINKING" -> "PROCESSING"
+                "SPEAKING" -> "SPEAKING"
+                "DOWNLOADING_MODEL" -> "LOADING VOICE SYSTEM"
+                "MODEL_ERROR" -> "VOICE MODEL ERROR"
+                "MIC_ERROR" -> "MICROPHONE ERROR"
+                "TTS_ERROR" -> "SPEECH ENGINE ERROR"
+                "LISTENING_ERROR" -> "VOICE RECOGNITION ERROR"
+                "AI_ERROR" -> "AI SERVICE ERROR"
+                else -> state.replace("_", " ")
+            }
+
             hud.setHudState(hudState)
+            hud.setStatusLabel(label)
         }
     }
 }

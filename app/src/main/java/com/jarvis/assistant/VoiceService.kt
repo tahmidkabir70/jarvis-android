@@ -1,3 +1,4 @@
+
 package com.jarvis.assistant
 
 import android.Manifest
@@ -52,11 +53,6 @@ class VoiceService : Service() {
 
         private const val MODEL_URL =
             "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
-
-        private const val SYSTEM_PROMPT =
-            "You are JARVIS, a helpful English-speaking voice assistant. " +
-            "Reply naturally and concisely. Do not claim to perform actions " +
-            "unless they were actually performed."
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -65,23 +61,12 @@ class VoiceService : Service() {
     private val running = AtomicBoolean(false)
     private val listening = AtomicBoolean(false)
 
-    @Volatile
-    private var activeSession = false
-
-    @Volatile
-    private var audioRecord: AudioRecord? = null
-
-    @Volatile
-    private var tts: TextToSpeech? = null
-
-    @Volatile
-    private var ttsReady = false
-
-    @Volatile
-    private var pendingSpeech: String? = null
-
-    @Volatile
-    private var model: Model? = null
+    @Volatile private var activeSession = false
+    @Volatile private var audioRecord: AudioRecord? = null
+    @Volatile private var tts: TextToSpeech? = null
+    @Volatile private var ttsReady = false
+    @Volatile private var pendingSpeech: String? = null
+    @Volatile private var model: Model? = null
 
     private val conversation = JSONArray()
 
@@ -110,9 +95,7 @@ class VoiceService : Service() {
 
                 if (running.compareAndSet(false, true)) {
                     sendStatus("THINKING")
-                    worker.execute {
-                        initializeModel()
-                    }
+                    worker.execute { initializeModel() }
                 }
             }
         }
@@ -162,7 +145,7 @@ class VoiceService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             true
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             sendStatus("MIC_ERROR")
             false
         }
@@ -173,19 +156,14 @@ class VoiceService : Service() {
             if (status == TextToSpeech.SUCCESS) {
                 val engine = tts ?: return@TextToSpeech
 
-                // HayaiTTS-এর system-selected voice/settings পরিবর্তন করা হচ্ছে না।
-                // এখানে setLanguage(), setVoice(), setPitch() বা setSpeechRate()
-                // ব্যবহার করা হবে না।
+                // Keep Android's selected HayaiTTS voice and settings.
 
                 ttsReady = true
 
                 engine.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
-
                         override fun onStart(utteranceId: String?) {
-                            if (running.get()) {
-                                sendStatus("SPEAKING")
-                            }
+                            if (running.get()) sendStatus("SPEAKING")
                         }
 
                         override fun onRangeStart(
@@ -194,9 +172,7 @@ class VoiceService : Service() {
                             end: Int,
                             frame: Int
                         ) {
-                            if (running.get()) {
-                                sendStatus("SPEAKING")
-                            }
+                            if (running.get()) sendStatus("SPEAKING")
                         }
 
                         override fun onDone(utteranceId: String?) {
@@ -219,10 +195,8 @@ class VoiceService : Service() {
 
                 val waiting = pendingSpeech
                 pendingSpeech = null
+                if (waiting != null) speak(waiting)
 
-                if (waiting != null) {
-                    speak(waiting)
-                }
             } else {
                 ttsReady = false
                 sendStatus("TTS_ERROR")
@@ -266,7 +240,6 @@ class VoiceService : Service() {
                 extractZip(zipFile, tempDirectory)
 
                 val extracted = File(tempDirectory, MODEL_NAME)
-
                 if (!extracted.exists()) {
                     throw IllegalStateException("Extracted model not found")
                 }
@@ -282,12 +255,12 @@ class VoiceService : Service() {
             if (!running.get()) return
 
             model = Model(modelDirectory.absolutePath)
-
             activeSession = false
+
             sendStatus("LISTENING")
             startListening()
 
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             File(filesDir, MODEL_NAME).deleteRecursively()
             File(filesDir, "model_tmp").deleteRecursively()
             File(filesDir, "vosk-model.zip").delete()
@@ -334,7 +307,7 @@ class VoiceService : Service() {
 
             try {
                 restartAfterLoop = listenLoop()
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 if (running.get()) {
                     sendStatus("LISTENING_ERROR")
                     restartAfterLoop = true
@@ -351,10 +324,8 @@ class VoiceService : Service() {
         }
     }
 
-    // true মানে loop শেষ হলে আবার listening শুরু করতে হবে।
     private fun listenLoop(): Boolean {
         val loadedModel = model ?: return false
-
         val sampleRate = 16000
 
         val minimumBuffer = AudioRecord.getMinBufferSize(
@@ -388,7 +359,6 @@ class VoiceService : Service() {
 
         var recognizer: Recognizer? = null
         val listeningForCommand = activeSession
-
         var restartAfterLoop = false
 
         try {
@@ -406,17 +376,14 @@ class VoiceService : Service() {
             sendStatus("LISTENING")
 
             val buffer = ShortArray(bufferSize / 2)
-
             var speechDetected = false
             var lastSpeechTime = System.currentTimeMillis()
             val startTime = System.currentTimeMillis()
-
             var finalText = ""
             var wakeDetected = false
 
             while (running.get()) {
                 val count = recorder.read(buffer, 0, buffer.size)
-
                 if (count <= 0) continue
 
                 val samples = buffer.copyOf(count)
@@ -441,20 +408,14 @@ class VoiceService : Service() {
                             wakeDetected = true
                             activeSession = true
 
+                            // Worker manages its own system prompt.
+                            // Android sends only user and assistant roles.
                             clearConversation()
-
-                            conversation.put(
-                                JSONObject().apply {
-                                    put("role", "system")
-                                    put("content", SYSTEM_PROMPT)
-                                }
-                            )
 
                             speak("Yes, sir. How can I help you?")
                             break
                         }
                     }
-
                     continue
                 }
 
@@ -485,29 +446,20 @@ class VoiceService : Service() {
                     val finalResult = JSONObject(recognizer.finalResult)
                         .optString("text")
 
-                    if (finalResult.isNotBlank()) {
-                        finalText = finalResult
-                    }
+                    if (finalResult.isNotBlank()) finalText = finalResult
                     break
                 }
 
-                if (
-                    speechDetected &&
-                    now - lastSpeechTime > 1200
-                ) {
+                if (speechDetected && now - lastSpeechTime > 1200) {
                     val finalResult = JSONObject(recognizer.finalResult)
                         .optString("text")
 
-                    if (finalResult.isNotBlank()) {
-                        finalText = finalResult
-                    }
+                    if (finalResult.isNotBlank()) finalText = finalResult
                     break
                 }
             }
 
-            if (wakeDetected) {
-                return false
-            }
+            if (wakeDetected) return false
 
             if (running.get() && listeningForCommand) {
                 val command = finalText.trim()
@@ -524,7 +476,6 @@ class VoiceService : Service() {
                     restartAfterLoop = true
                 }
             } else if (running.get() && !listeningForCommand) {
-                // Standby-তে wake word না পাওয়া গেলে আবার standby listening।
                 restartAfterLoop = true
             }
 
@@ -541,9 +492,7 @@ class VoiceService : Service() {
 
             recorder.release()
 
-            if (audioRecord === recorder) {
-                audioRecord = null
-            }
+            if (audioRecord === recorder) audioRecord = null
 
             try {
                 recognizer?.close()
@@ -635,7 +584,6 @@ class VoiceService : Service() {
                     "Authorization",
                     "Bearer $apiKey"
                 )
-
                 connection.setRequestProperty(
                     "Content-Type",
                     "application/json"
@@ -668,7 +616,17 @@ class VoiceService : Service() {
                 if (responseCode !in 200..299) {
                     removeLastUserMessage()
                     userMessageAdded = false
-                    speak("The AI service is temporarily unavailable.")
+
+                    val errorMessage = when (responseCode) {
+                        400 -> "The request was rejected. Please try again."
+                        401, 403 -> "The JARVIS API key was rejected."
+                        429 -> "The free AI service limit has been reached. Please try later."
+                        503 -> "All available AI providers are temporarily unavailable."
+                        else -> "The AI service returned error $responseCode."
+                    }
+
+                    sendStatus("AI_ERROR")
+                    speak(errorMessage)
                     return@execute
                 }
 
@@ -686,22 +644,18 @@ class VoiceService : Service() {
                         }
                     )
 
-                    while (conversation.length() > 21) {
-                        // প্রথম system prompt রেখে পুরোনো message সরানো।
-                        conversation.remove(1)
+                    while (conversation.length() > 20) {
+                        conversation.remove(0)
                     }
 
                     speak(reply)
                 }
 
-            } catch (e: Exception) {
-                if (userMessageAdded) {
-                    removeLastUserMessage()
-                }
+            } catch (_: Exception) {
+                if (userMessageAdded) removeLastUserMessage()
 
-                speak(
-                    "Sorry. I am unable to connect to the AI service right now."
-                )
+                sendStatus("AI_ERROR")
+                speak("Sorry. I am unable to connect to the AI service right now.")
             } finally {
                 connection?.disconnect()
             }
@@ -738,9 +692,7 @@ class VoiceService : Service() {
         for (key in keys) {
             val value = json.opt(key)
 
-            if (value is String && value.isNotBlank()) {
-                return value
-            }
+            if (value is String && value.isNotBlank()) return value
 
             if (value is JSONObject) {
                 val nested = findReply(value)
@@ -807,7 +759,6 @@ class VoiceService : Service() {
         if (samples.isEmpty()) return 0.0
 
         var sum = 0.0
-
         for (sample in samples) {
             sum += sample.toDouble() * sample.toDouble()
         }
