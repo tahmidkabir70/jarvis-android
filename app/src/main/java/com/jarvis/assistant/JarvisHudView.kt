@@ -1,4 +1,3 @@
-
 package com.jarvis.assistant
 
 import android.animation.ValueAnimator
@@ -227,21 +226,27 @@ class JarvisHudView(context: Context) : View(context) {
     private fun update(dt: Float) {
         val target = state
 
-        val k = min(1f, dt * 3f)
+        val effectiveDt = if (state == HudState.STANDBY) {
+            dt * 0.5f
+        } else {
+            dt
+        }
+
+        val k = min(1f, effectiveDt * 3f)
         speedMul += (target.speed - speedMul) * k
         glow += (target.glow - glow) * k
         waveAmp += (target.wave - waveAmp) * k
         pulseHz += (target.pulseHz - pulseHz) * k
 
-        yaw = (yaw + 0.35f * speedMul * dt) % (2f * PI.toFloat())
-        wobble = (wobble + 0.4f * dt) % (2f * PI.toFloat())
-        pulse = (pulse + 2f * PI.toFloat() * pulseHz * dt) %
+        yaw = (yaw + 0.35f * speedMul * effectiveDt) % (2f * PI.toFloat())
+        wobble = (wobble + 0.4f * effectiveDt) % (2f * PI.toFloat())
+        pulse = (pulse + 2f * PI.toFloat() * pulseHz * effectiveDt) %
             (2f * PI.toFloat())
 
-        wavePhase = (wavePhase + dt * (3f + 6f * waveAmp)) % 6283f
-        flicker = (flicker + dt * 4f) % 6283f
+        wavePhase = (wavePhase + effectiveDt * (3f + 6f * waveAmp)) % 6283f
+        flicker = (flicker + effectiveDt * 4f) % 6283f
 
-        speechPulse = max(0f, speechPulse - dt * 1.8f)
+        speechPulse = max(0f, speechPulse - effectiveDt * 1.8f)
 
         for (i in ringAngles.indices) {
             val thinkingBoost =
@@ -249,10 +254,10 @@ class JarvisHudView(context: Context) : View(context) {
 
             ringAngles[i] =
                 (ringAngles[i] + ringSpeeds[i] * speedMul *
-                    thinkingBoost * dt) % 360f
+                    thinkingBoost * effectiveDt) % 360f
         }
 
-        infoTimer += dt
+        infoTimer += effectiveDt
         if (infoTimer >= 1f) {
             infoTimer = 0f
             timeText = timeFormat.format(Date())

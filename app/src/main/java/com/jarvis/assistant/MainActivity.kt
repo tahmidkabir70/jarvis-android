@@ -18,6 +18,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.graphics.Color
 import android.text.InputType
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 
 class MainActivity : Activity() {
 
@@ -32,9 +34,16 @@ class MainActivity : Activity() {
     private var receiverRegistered = false
 
     private val preferences by lazy {
-        getSharedPreferences(
+        val masterKey = MasterKey.Builder(applicationContext)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+
+        EncryptedSharedPreferences.create(
+            applicationContext,
             "jarvis_settings",
-            MODE_PRIVATE
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
     }
 
@@ -193,7 +202,6 @@ class MainActivity : Activity() {
                 InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_VARIATION_PASSWORD
 
-            // FIXED: Correct Android EditText method
             setSingleLine(true)
         }
 

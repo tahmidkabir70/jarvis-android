@@ -1,11 +1,12 @@
-
 package com.jarvis.assistant
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -74,7 +75,6 @@ class VoiceService : Service() {
 
     private var isStopping = false
 
-    // Conversation history is accessed by the worker thread.
     private val conversation = JSONArray()
 
     override fun onCreate() {
@@ -95,7 +95,10 @@ class VoiceService : Service() {
             }
 
             else -> {
-                startForegroundSafely()
+                if (!startForegroundSafely()) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
 
                 if (running.compareAndSet(false, true)) {
                     sendStatus("THINKING")
@@ -124,7 +127,14 @@ class VoiceService : Service() {
         }
     }
 
-    private fun startForegroundSafely() {
+    private fun startForegroundSafely(): Boolean {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            sendStatus("MIC_ERROR")
+            return false
+        }
+
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("JARVIS")
             .setContentText("Voice assistant is active")
@@ -132,26 +142,29 @@ class VoiceService : Service() {
             .setOngoing(true)
             .build()
 
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (e: SecurityException) {
+            sendStatus("MIC_ERROR")
+            false
         }
     }
 
     private fun initializeTts() {
-        // Android uses the user's currently selected system TTS engine.
-        // HayaiTTS remains responsible for its selected voice and settings.
-        // Do not override language, voice, pitch or speech rate here.
-
         tts = TextToSpeech(applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val engine = tts ?: return@TextToSpeech
 
+                engine.language = Locale.US
                 ttsReady = true
 
                 engine.setOnUtteranceProgressListener(
@@ -170,7 +183,6 @@ class VoiceService : Service() {
                             frame: Int
                         ) {
                             if (running.get()) {
-                                // Repeated SPEAKING updates create speech pulses.
                                 sendStatus("SPEAKING")
                             }
                         }
@@ -375,6 +387,7 @@ class VoiceService : Service() {
             val startTime = System.currentTimeMillis()
 
             var finalText = ""
+            var wakeDetected = false
 
             while (running.get()) {
                 val count = recorder.read(buffer, 0, buffer.size)
@@ -388,41 +401,39 @@ class VoiceService : Service() {
                     bytes.size
                 )
 
-                val resultText = if (accepted) {
-                    JSONObject(recognizer.result).optString("text")
-                } else {
-                    JSONObject(recognizer.partialResult)
-                        .optString("partial")
-                }.lowercase(Locale.US)
-
                 if (!listeningForCommand) {
-                    // Standby mode only checks for the wake phrase.
-                    if (
-                        resultText.contains("hey jarvis") ||
-                        resultText.trim() == "jarvis"
-                    ) {
-                        activeSession = true
-                        conversation.put(
-                            JSONObject().apply {
-                                put("role", "system")
-                                put(
-                                    "content",
-                                    "You are JARVIS, a helpful English-speaking " +
-                                        "voice assistant. Reply naturally and " +
-                                        "concisely. Do not claim to perform actions " +
-                                        "unless they were actually performed."
-                                )
-                            }
-                        )
+                    if (accepted) {
+                        val resultText = JSONObject(recognizer.result)
+                            .optString("text")
+                            .lowercase(Locale.US)
 
-                        speak("Yes, sir. How can I help you?")
-                        return
+                        if (
+                            resultText.contains("hey jarvis") ||
+                            resultText.trim() == "jarvis"
+                        ) {
+                            wakeDetected = true
+                            activeSession = true
+                            conversation.put(
+                                JSONObject().apply {
+                                    put("role", "system")
+                                    put(
+                                        "content",
+                                        "You are JARVIS, a helpful English-speaking " +
+                                            "voice assistant. Reply naturally and " +
+                                            "concisely. Do not claim to perform actions " +
+                                            "unless they were actually performed."
+                                    )
+                                }
+                            )
+
+                            speak("Yes, sir. How can I help you?")
+                            break
+                        }
                     }
 
                     continue
                 }
 
-                // Active session: capture ordinary speech as a command.
                 val rms = calculateRms(samples)
 
                 if (rms > 450) {
@@ -442,7 +453,7 @@ class VoiceService : Service() {
                 val now = System.currentTimeMillis()
 
                 if (!speechDetected && now - startTime > 7000) {
-                    return
+                    break
                 }
 
                 if (now - startTime > 20000) {
@@ -467,6 +478,10 @@ class VoiceService : Service() {
                     }
                     break
                 }
+            }
+
+            if (wakeDetected) {
+                return
             }
 
             if (running.get() && listeningForCommand) {
@@ -629,7 +644,6 @@ class VoiceService : Service() {
                         }
                     )
 
-                    // Keep the system prompt and recent messages.
                     while (conversation.length() > 21) {
                         conversation.remove(1)
                     }
