@@ -1,3 +1,4 @@
+
 package com.jarvis.assistant
 
 import android.app.Notification
@@ -15,7 +16,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.speech.tts.Voice
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -23,7 +23,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
@@ -42,11 +41,6 @@ class VoiceService : Service() {
 
         private const val API_URL =
             "https://jarvis-api.irinkabir79.workers.dev/v1/chat"
-
-        // JARVIS voice tuning: raise/lower these to taste.
-        // Pitch 1.0 = normal. Lower = deeper. Rate 1.0 = normal speed.
-        private const val TTS_PITCH = 0.9f
-        private const val TTS_RATE = 0.95f
 
         private const val MODEL_URL =
             "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
@@ -170,17 +164,13 @@ class VoiceService : Service() {
 
                 val engine = tts ?: return@TextToSpeech
 
-                val languageResult =
-                    engine.setLanguage(Locale.UK)
+                // Use Android's currently selected Preferred TTS Engine.
+                // Preserve the voice, pitch and speed configured inside HayaiTTS.
+                // Do not override them using setLanguage(), setVoice(),
+                // setPitch() or setSpeechRate().
 
-                pickJarvisVoice(engine)
-
-                engine.setSpeechRate(TTS_RATE)
-                engine.setPitch(TTS_PITCH)
-
-                ttsReady =
-                    languageResult != TextToSpeech.LANG_MISSING_DATA &&
-                    languageResult != TextToSpeech.LANG_NOT_SUPPORTED
+                ttsReady = engine.defaultVoice != null ||
+                    !engine.voices.isNullOrEmpty()
 
                 engine.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
@@ -278,7 +268,9 @@ class VoiceService : Service() {
 
         } catch (e: Exception) {
 
-            // Remove any half-downloaded or half-extracted files so the next start retries cleanly.
+            // Remove any half-downloaded or half-extracted files
+            // so the next start retries cleanly.
+
             try {
                 File(filesDir, "vosk-model-small-en-us-0.15").deleteRecursively()
                 File(filesDir, "model_tmp").deleteRecursively()
@@ -470,12 +462,14 @@ class VoiceService : Service() {
                         // Feed the wake-triggering audio buffer too.
                         // This helps avoid losing words spoken immediately
                         // after "Hey Jarvis".
+
                         commandRecognizer.acceptWaveForm(
                             audioBytes,
                             audioBytes.size
                         )
 
-                        // The wake word itself is not the command: wait for new speech.
+                        // Wait for new speech after the wake word.
+
                         speechDetected = false
                         commandStartTime = System.currentTimeMillis()
                         lastSpeechTime = commandStartTime
@@ -511,11 +505,13 @@ class VoiceService : Service() {
                     val now = System.currentTimeMillis()
 
                     // Nobody spoke after the wake word: go back to sleep.
+
                     if (!speechDetected && now - commandStartTime > 7000) {
                         break
                     }
 
                     // Safety limit for very long speech.
+
                     if (now - commandStartTime > 20000) {
                         val limitText = JSONObject(
                             recognizer.finalResult
@@ -786,49 +782,7 @@ class VoiceService : Service() {
         }
     }
 
-    /** Prefer a calm British male voice from the installed engine (Google TTS names: rjs, gbd, gbb). */
-    private fun pickJarvisVoice(engine: TextToSpeech) {
-
-        try {
-
-            val all = engine.voices ?: return
-
-            val british = all
-                .filter {
-                    it.locale.language == "en" &&
-                        it.locale.country == "GB"
-                }
-                .sortedBy { it.isNetworkConnectionRequired }
-
-            if (british.isEmpty()) return
-
-            val preferred = listOf(
-                "en-gb-x-rjs",
-                "en-gb-x-gbd",
-                "en-gb-x-gbb"
-            )
-
-            var chosen: Voice? = null
-
-            for (name in preferred) {
-
-                chosen = british.firstOrNull {
-                    it.name.contains(name, ignoreCase = true)
-                }
-
-                if (chosen != null) break
-            }
-
-            if (chosen != null) {
-                engine.voice = chosen
-            }
-
-        } catch (e: Exception) {
-            // keep the default UK voice
-        }
-    }
-
-    /** Remove symbols and links that would be read aloud ("asterisk", web addresses, etc). */
+    /** Remove symbols and links that would be read aloud. */
     private fun cleanForSpeech(raw: String): String {
 
         return raw
