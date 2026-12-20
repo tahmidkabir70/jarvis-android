@@ -15,6 +15,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -41,6 +42,11 @@ class VoiceService : Service() {
 
         private const val API_URL =
             "https://jarvis-api.irinkabir79.workers.dev/v1/chat"
+
+        // JARVIS voice tuning: raise/lower these to taste.
+        // Pitch 1.0 = normal. Lower = deeper. Rate 1.0 = normal speed.
+        private const val TTS_PITCH = 0.9f
+        private const val TTS_RATE = 0.95f
 
         private const val MODEL_URL =
             "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
@@ -167,8 +173,10 @@ class VoiceService : Service() {
                 val languageResult =
                     engine.setLanguage(Locale.UK)
 
-                engine.setSpeechRate(0.88f)
-                engine.setPitch(0.75f)
+                pickJarvisVoice(engine)
+
+                engine.setSpeechRate(TTS_RATE)
+                engine.setPitch(TTS_PITCH)
 
                 ttsReady =
                     languageResult != TextToSpeech.LANG_MISSING_DATA &&
@@ -241,8 +249,22 @@ class VoiceService : Service() {
                     }
                 }
 
-                extractZip(zipFile, filesDir)
+                val tempDirectory = File(filesDir, "model_tmp")
+                tempDirectory.deleteRecursively()
+                tempDirectory.mkdirs()
 
+                extractZip(zipFile, tempDirectory)
+
+                val extracted = File(
+                    tempDirectory,
+                    "vosk-model-small-en-us-0.15"
+                )
+
+                if (!extracted.renameTo(modelDirectory)) {
+                    throw IllegalStateException("Model move failed")
+                }
+
+                tempDirectory.deleteRecursively()
                 zipFile.delete()
             }
 
@@ -255,6 +277,14 @@ class VoiceService : Service() {
             startListening()
 
         } catch (e: Exception) {
+
+            // Remove any half-downloaded or half-extracted files so the next start retries cleanly.
+            try {
+                File(filesDir, "vosk-model-small-en-us-0.15").deleteRecursively()
+                File(filesDir, "model_tmp").deleteRecursively()
+                File(filesDir, "vosk-model.zip").delete()
+            } catch (ignored: Exception) {
+            }
 
             sendStatus("MODEL_ERROR")
 
@@ -312,8 +342,10 @@ class VoiceService : Service() {
 
         worker.execute {
 
+            var again = false
+
             try {
-                listenLoop()
+                again = listenLoop()
             } catch (e: Exception) {
                 if (running.get()) {
                     sendStatus("LISTENING_ERROR")
@@ -321,12 +353,17 @@ class VoiceService : Service() {
             } finally {
                 listening.set(false)
             }
+
+            if (again && running.get()) {
+                sendStatus("LISTENING")
+                startListening()
+            }
         }
     }
 
-    private fun listenLoop() {
+    private fun listenLoop(): Boolean {
 
-        val loadedModel = model ?: return
+        val loadedModel = model ?: return false
 
         val sampleRate = 16000
 
@@ -338,7 +375,7 @@ class VoiceService : Service() {
 
         if (minimumBuffer <= 0) {
             sendStatus("MIC_ERROR")
-            return
+            return false
         }
 
         val bufferSize = maxOf(minimumBuffer, 4096)
@@ -354,20 +391,21 @@ class VoiceService : Service() {
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
             recorder.release()
             sendStatus("MIC_ERROR")
-            return
+            return false
         }
 
         audioRecord = recorder
 
         var wakeRecognizer: Recognizer? = null
         var commandRecognizer: Recognizer? = null
+        var restart = false
 
         try {
 
             wakeRecognizer = Recognizer(
                 loadedModel,
                 sampleRate.toFloat(),
-                "[\"hey jarvis\"]"
+                "[\"hey jarvis\", \"jarvis\", \"[unk]\"]"
             )
 
             recorder.startRecording()
@@ -379,6 +417,7 @@ class VoiceService : Service() {
             var commandStarted = false
             var speechDetected = false
             var lastSpeechTime = 0L
+            var commandStartTime = 0L
 
             var finalCommand = ""
 
@@ -417,7 +456,7 @@ class VoiceService : Service() {
                             ).optString("partial")
                         }
 
-                    if (resultText.contains("hey jarvis")) {
+                    if (resultText.contains("jarvis")) {
 
                         commandStarted = true
 
@@ -436,11 +475,10 @@ class VoiceService : Service() {
                             audioBytes.size
                         )
 
-                        if (currentRms > 450) {
-                            speechDetected = true
-                            lastSpeechTime =
-                                System.currentTimeMillis()
-                        }
+                        // The wake word itself is not the command: wait for new speech.
+                        speechDetected = false
+                        commandStartTime = System.currentTimeMillis()
+                        lastSpeechTime = commandStartTime
                     }
 
                 } else {
@@ -470,8 +508,27 @@ class VoiceService : Service() {
                             System.currentTimeMillis()
                     }
 
-                    val silenceDuration =
-                        System.currentTimeMillis() - lastSpeechTime
+                    val now = System.currentTimeMillis()
+
+                    // Nobody spoke after the wake word: go back to sleep.
+                    if (!speechDetected && now - commandStartTime > 7000) {
+                        break
+                    }
+
+                    // Safety limit for very long speech.
+                    if (now - commandStartTime > 20000) {
+                        val limitText = JSONObject(
+                            recognizer.finalResult
+                        ).optString("text")
+
+                        if (limitText.isNotBlank()) {
+                            finalCommand = limitText
+                        }
+
+                        break
+                    }
+
+                    val silenceDuration = now - lastSpeechTime
 
                     if (
                         speechDetected &&
@@ -506,8 +563,7 @@ class VoiceService : Service() {
                 if (finalCommand.isNotBlank()) {
                     handleCommand(finalCommand)
                 } else {
-                    sendStatus("LISTENING")
-                    startListening()
+                    restart = true
                 }
             }
 
@@ -519,7 +575,7 @@ class VoiceService : Service() {
                 ) {
                     recorder.stop()
                 }
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
             }
 
             recorder.release()
@@ -530,14 +586,16 @@ class VoiceService : Service() {
 
             try {
                 wakeRecognizer?.close()
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
             }
 
             try {
                 commandRecognizer?.close()
-            } catch (_: Exception) {
+            } catch (ignored: Exception) {
             }
         }
+
+        return restart && running.get()
     }
 
     private fun handleCommand(command: String) {
@@ -709,15 +767,75 @@ class VoiceService : Service() {
                 return@post
             }
 
+            val spoken = cleanForSpeech(message)
+
+            if (spoken.isBlank()) {
+                sendStatus("LISTENING")
+                startListening()
+                return@post
+            }
+
             sendStatus("SPEAKING")
 
             engine.speak(
-                message,
+                spoken,
                 TextToSpeech.QUEUE_FLUSH,
                 null,
                 "jarvis_${System.currentTimeMillis()}"
             )
         }
+    }
+
+    /** Prefer a calm British male voice from the installed engine (Google TTS names: rjs, gbd, gbb). */
+    private fun pickJarvisVoice(engine: TextToSpeech) {
+
+        try {
+
+            val all = engine.voices ?: return
+
+            val british = all
+                .filter {
+                    it.locale.language == "en" &&
+                        it.locale.country == "GB"
+                }
+                .sortedBy { it.isNetworkConnectionRequired }
+
+            if (british.isEmpty()) return
+
+            val preferred = listOf(
+                "en-gb-x-rjs",
+                "en-gb-x-gbd",
+                "en-gb-x-gbb"
+            )
+
+            var chosen: Voice? = null
+
+            for (name in preferred) {
+
+                chosen = british.firstOrNull {
+                    it.name.contains(name, ignoreCase = true)
+                }
+
+                if (chosen != null) break
+            }
+
+            if (chosen != null) {
+                engine.voice = chosen
+            }
+
+        } catch (e: Exception) {
+            // keep the default UK voice
+        }
+    }
+
+    /** Remove symbols and links that would be read aloud ("asterisk", web addresses, etc). */
+    private fun cleanForSpeech(raw: String): String {
+
+        return raw
+            .replace(Regex("https?://\\S+"), "")
+            .replace(Regex("[*_`#>~|]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 
     private fun calculateRms(samples: ShortArray): Double {
@@ -768,7 +886,7 @@ class VoiceService : Service() {
 
         try {
             audioRecord?.stop()
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
         }
 
         mainHandler.post {
@@ -786,13 +904,13 @@ class VoiceService : Service() {
 
         try {
             audioRecord?.stop()
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
         }
 
         try {
             tts?.stop()
             tts?.shutdown()
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
         }
 
         worker.shutdownNow()
